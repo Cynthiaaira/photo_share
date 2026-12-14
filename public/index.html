@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Photo Share</title>
+<style>
+  :root { --bg:#f6f5f2; --card:#fff; --ink:#1c1b19; --muted:#6d6a64; --accent:#14665a; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#131312; --card:#1f1f1d; --ink:#f0efea; --muted:#a19e96; --accent:#4fb8a6; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.45 system-ui, sans-serif; }
+  header { position:sticky; top:0; z-index:2; background:var(--bg); padding:12px 16px; display:flex; justify-content:space-between; align-items:center; gap:12px; }
+  h1 { font-size:1.2rem; margin:0; }
+  .btn { background:var(--accent); color:var(--bg); border:0; border-radius:999px; padding:10px 18px; font:600 .95rem system-ui, sans-serif; cursor:pointer; }
+  .btn:disabled { opacity:.6; }
+  main { max-width:640px; margin:0 auto; padding:0 16px 48px; }
+  #status { color:var(--muted); text-align:center; margin:8px 0; min-height:1.4em; }
+  figure { margin:0 0 20px; background:var(--card); border-radius:14px; overflow:hidden; }
+  figure img { display:block; width:100%; height:auto; min-height:120px; }
+  figcaption { display:flex; align-items:center; gap:8px; padding:8px 8px 8px 14px; }
+  figcaption span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); font-size:.85rem; }
+  .icon { width:44px; height:44px; display:grid; place-items:center; border:0; background:none; color:var(--accent); border-radius:50%; cursor:pointer; }
+  .icon.del { color:var(--muted); }
+  .nopreview { padding:48px 16px; text-align:center; color:var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Photo Share</h1>
+  <button class="btn" id="add">Upload photos</button>
+  <input type="file" id="picker" accept="image/*" multiple hidden>
+</header>
+<main>
+  <p id="status" role="status">Loading…</p>
+  <div id="feed"></div>
+</main>
+<script type="module">
+import { upload } from './blob-client.js';
+
+const $ = (id) => document.getElementById(id);
+const feed = $('feed'), status = $('status'), picker = $('picker'), add = $('add');
+
+const store = {
+  get() { try { return localStorage.getItem('passcode'); } catch { return null; } },
+  set(v) { try { v ? localStorage.setItem('passcode', v) : localStorage.removeItem('passcode'); } catch {} },
+};
+let passcode = store.get();
+function askPasscode() {
+  passcode = passcode || prompt('Enter the upload passcode');
+  return passcode;
+}
+function forgetPasscode() { passcode = null; store.set(null); }
+
+const icon = (path) => `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`;
+const DOWNLOAD = 'M12 3v12m-5-5 5 5 5-5M4 21h16';
+const TRASH = 'M4 7h16M9 7V4h6v3m3 0-1 14H7L6 7';
+
+function card(photo) {
+  const fig = document.createElement('figure');
+  const img = document.createElement('img');
+  img.src = photo.previewUrl || photo.url;
+  img.alt = photo.name;
+  img.loading = 'lazy';
+  img.onerror = () => {
+    const note = document.createElement('div');
+    note.className = 'nopreview';
+    note.textContent = 'No preview for this format. You can still download it.';
+    img.replaceWith(note);
+  };
+
+  const cap = document.createElement('figcaption');
+  const name = document.createElement('span');
+  name.textContent = photo.name;
+
+  const dl = document.createElement('a');
+  dl.className = 'icon';
+  dl.href = photo.downloadUrl;
+  dl.setAttribute('aria-label', 'Download ' + photo.name);
+  dl.innerHTML = icon(DOWNLOAD);
+
+  const rm = document.createElement('button');
+  rm.className = 'icon del';
+  rm.setAttribute('aria-label', 'Delete ' + photo.name);
+  rm.innerHTML = icon(TRASH);
+  rm.onclick = async () => {
+    if (!confirm('Delete this photo for everyone?') || !askPasscode()) return;
+    const res = await fetch('/api/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ passcode, urls: [photo.url, photo.previewUrl] }),
+    });
+    if (res.ok) { store.set(passcode); fig.remove(); status.textContent = ''; }
+    else { forgetPasscode(); status.textContent = 'Could not delete. Check the passcode.'; }
+  };
+
+  cap.append(name, dl, rm);
+  fig.append(img, cap);
+  return fig;
+}
+
+async function load() {
+  try {
+    const res = await fetch('/api/photos');
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error);
+    feed.replaceChildren(...data.photos.map(card));
+    status.textContent = data.photos.length ? '' : 'No photos yet.';
+  } catch (e) {
+    status.textContent = e.message || 'Could not load photos.';
+  }
+}
+
+// Small copy for scrolling, so the free data allowance lasts. Downloads use the original.
+async function makePreview(file) {
+  try {
+    const bmp = await createImageBitmap(file);
+    const scale = Math.min(1, 1280 / Math.max(bmp.width, bmp.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(bmp.width * scale);
+    canvas.height = Math.round(bmp.height * scale);
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    return await new Promise((ok) => canvas.toBlob(ok, 'image/jpeg', 0.8));
+  } catch { return null; }
+}
+
+const send = (path, body, type) => upload(path, body, {
+  access: 'public', handleUploadUrl: '/api/upload', clientPayload: passcode, contentType: type,
+});
+
+add.onclick = () => { if (askPasscode()) picker.click(); };
+
+picker.onchange = async () => {
+  const files = [...picker.files];
+  if (!files.length) return;
+  add.disabled = true;
+  let done = 0, failed = 0;
+  for (const file of files) {
+    status.textContent = `Uploading ${done + failed + 1} of ${files.length}…`;
+    const id = Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+    const name = file.name.replace(/[^\w.-]+/g, '_') || 'photo.jpg';
+    try {
+      const preview = await makePreview(file);
+      if (preview) await send(`previews/${id}.jpg`, preview, 'image/jpeg');
+      await send(`photos/${id}/${name}`, file, file.type || undefined);
+      done++;
+      store.set(passcode);
+    } catch (e) {
+      console.error(e);
+      failed++;
+    }
+  }
+  picker.value = '';
+  add.disabled = false;
+  await load();
+  if (failed) {
+    if (!done) forgetPasscode();
+    status.textContent = `${failed} upload(s) failed. Check the passcode and that each photo is under 30 MB.`;
+  }
+};
+
+load();
+</script>
+</body>
+</html>
