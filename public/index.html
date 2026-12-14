@@ -15,13 +15,13 @@
   .btn:disabled { opacity:.6; }
   main { max-width:640px; margin:0 auto; padding:0 16px 48px; }
   #status { color:var(--muted); text-align:center; margin:8px 0; min-height:1.4em; }
-  figure { margin:0 0 20px; background:var(--card); border-radius:14px; overflow:hidden; }
-  figure img { display:block; width:100%; height:auto; min-height:120px; }
-  figcaption { display:flex; align-items:center; gap:8px; padding:8px 8px 8px 14px; }
-  figcaption span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); font-size:.85rem; }
+  #feed { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px; }
+  figure { margin:0; background:var(--card); border-radius:12px; overflow:hidden; }
+  figure img { display:block; width:100%; aspect-ratio:1; object-fit:cover; }
+  figcaption { display:flex; justify-content:space-between; padding:0 4px; }
   .icon { width:44px; height:44px; display:grid; place-items:center; border:0; background:none; color:var(--accent); border-radius:50%; cursor:pointer; }
   .icon.del { color:var(--muted); }
-  .nopreview { padding:48px 16px; text-align:center; color:var(--muted); }
+  .nopreview { aspect-ratio:1; display:grid; place-items:center; padding:12px; text-align:center; color:var(--muted); font-size:.85rem; }
 </style>
 </head>
 <body>
@@ -69,9 +69,6 @@ function card(photo) {
   };
 
   const cap = document.createElement('figcaption');
-  const name = document.createElement('span');
-  name.textContent = photo.name;
-
   const dl = document.createElement('a');
   dl.className = 'icon';
   dl.href = photo.downloadUrl;
@@ -93,7 +90,7 @@ function card(photo) {
     else { forgetPasscode(); status.textContent = 'Could not delete. Check the passcode.'; }
   };
 
-  cap.append(name, dl, rm);
+  cap.append(dl, rm);
   fig.append(img, cap);
   return fig;
 }
