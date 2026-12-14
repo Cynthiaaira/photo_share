@@ -14,7 +14,7 @@
   .btn { background:var(--accent); color:var(--bg); border:0; border-radius:999px; padding:10px 18px; font:600 .95rem system-ui, sans-serif; cursor:pointer; }
   .btn:disabled { opacity:.6; }
   main { max-width:1280px; margin:0 auto; padding:0 16px 48px; }
-  #status { color:var(--muted); text-align:center; margin:8px 0; min-height:1.4em; }
+  #status { position:sticky; top:64px; z-index:1; background:var(--bg); overflow-wrap:anywhere; color:var(--muted); text-align:center; margin:8px 0; min-height:1.4em; }
   #feed { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px; }
   @media (min-width:600px) { #feed { grid-template-columns:repeat(3, minmax(0, 1fr)); } }
   @media (min-width:900px) { #feed { grid-template-columns:repeat(4, minmax(0, 1fr)); } }
@@ -134,13 +134,27 @@ async function makePreview(file) {
     ctx.fillStyle = '#fff';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
-    return await new Promise((ok) => canvas.toBlob(ok, 'image/jpeg', 0.92));
+    bmp.close(); // free the memory straight away, so large batches don't freeze the phone
+    const blob = await new Promise((ok) => canvas.toBlob(ok, 'image/jpeg', 0.92));
+    canvas.width = canvas.height = 0;
+    return blob;
   } catch { return null; }
 }
 
-const send = (path, body, type) => upload(path, body, {
-  access: 'public', handleUploadUrl: '/api/upload', clientPayload: passcode, contentType: type,
-});
+// Gives up on a file if nothing has moved for 60 seconds, so one bad connection can't stall the rest.
+async function send(path, body, type, onProgress) {
+  const stop = new AbortController();
+  let timer;
+  const restart = () => { clearTimeout(timer); timer = setTimeout(() => stop.abort(), 60000); };
+  restart();
+  try {
+    return await upload(path, body, {
+      access: 'public', handleUploadUrl: '/api/upload', clientPayload: passcode, contentType: type,
+      abortSignal: stop.signal,
+      onUploadProgress: (p) => { restart(); if (onProgress) onProgress(p.percentage); },
+    });
+  } finally { clearTimeout(timer); }
+}
 
 add.onclick = () => { if (askPasscode()) picker.click(); };
 
@@ -148,28 +162,44 @@ picker.onchange = async () => {
   const files = [...picker.files];
   if (!files.length) return;
   add.disabled = true;
-  let done = 0, failed = 0;
-  for (const file of files) {
-    status.textContent = `Uploading ${done + failed + 1} of ${files.length}…`;
-    const id = Date.now() + '-' + Math.random().toString(36).slice(2, 8);
-    const name = file.name.replace(/[^\w.-]+/g, '_') || 'photo.jpg';
-    try {
-      const preview = await makePreview(file);
-      if (preview) await send(`previews/${id}.jpg`, preview, 'image/jpeg');
-      await send(`photos/${id}/${name}`, file, file.type || undefined);
-      done++;
-      store.set(passcode);
-    } catch (e) {
-      console.error(e);
-      failed++;
+  let done = 0, next = 0;
+  const failed = [];
+  const percent = files.map(() => 0);
+  const show = () => {
+    const total = Math.round(percent.reduce((a, b) => a + b, 0) / files.length);
+    status.textContent = `Uploaded ${done} of ${files.length} (${total}%). Keep this page open.`;
+  };
+  show();
+  let lock;
+  try { lock = await navigator.wakeLock.request('screen'); } catch {} // stops the screen sleeping
+
+  async function worker() {
+    while (next < files.length) {
+      const i = next++, file = files[i];
+      const id = Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+      const name = file.name.replace(/[^\w.-]+/g, '_') || 'photo.jpg';
+      try {
+        const preview = await makePreview(file);
+        if (preview) await send(`previews/${id}.jpg`, preview, 'image/jpeg');
+        await send(`photos/${id}/${name}`, file, file.type || undefined, (p) => { percent[i] = p; show(); });
+        done++;
+        percent[i] = 100;
+        store.set(passcode);
+      } catch (e) {
+        console.error(e);
+        failed.push(file.name);
+      }
+      show();
     }
   }
+  await Promise.all([worker(), worker()]); // two photos at a time
+  if (lock) lock.release().catch(() => {});
   picker.value = '';
   add.disabled = false;
   if (!done) forgetPasscode();
   await load();
-  if (failed) {
-    status.textContent = `${failed} upload(s) failed. Check the passcode and that each photo is under 30 MB.`;
+  if (failed.length) {
+    status.textContent = `${failed.length} not uploaded: ${failed.join(', ')}. Check your connection and passcode, then select them again.`;
   }
 };
 
