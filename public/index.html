@@ -20,11 +20,14 @@
   @media (min-width:900px) { #feed { grid-template-columns:repeat(4, minmax(0, 1fr)); } }
   @media (min-width:1200px) { #feed { grid-template-columns:repeat(5, minmax(0, 1fr)); } }
   figure { margin:0; background:var(--card); border-radius:12px; overflow:hidden; }
-  figure img { display:block; width:100%; aspect-ratio:1; object-fit:cover; }
-  figcaption { display:flex; justify-content:space-between; padding:0 4px; }
+  figure img { display:block; width:100%; aspect-ratio:1; object-fit:contain; cursor:pointer; }
+  figcaption { display:flex; justify-content:space-between; min-height:44px; padding:0 4px; }
   .icon { width:44px; height:44px; display:grid; place-items:center; border:0; background:none; color:var(--accent); border-radius:50%; cursor:pointer; }
   .icon.del { color:var(--muted); }
   .nopreview { aspect-ratio:1; display:grid; place-items:center; padding:12px; text-align:center; color:var(--muted); font-size:.85rem; }
+  dialog { width:100vw; height:100dvh; max-width:none; max-height:none; margin:0; padding:0; border:0; background:#000; }
+  dialog img { width:100%; height:100%; object-fit:contain; }
+  dialog button { position:fixed; top:12px; right:12px; width:44px; height:44px; border:0; border-radius:50%; background:#fff; color:#000; font-size:1.6rem; cursor:pointer; }
 </style>
 </head>
 <body>
@@ -37,6 +40,7 @@
   <p id="status" role="status">Loading…</p>
   <div id="feed"></div>
 </main>
+<dialog id="viewer"><img id="big" alt=""><form method="dialog"><button aria-label="Close">×</button></form></dialog>
 <script type="module">
 import { upload } from './blob-client.js';
 
@@ -64,6 +68,13 @@ function card(photo) {
   img.src = photo.previewUrl || photo.url;
   img.alt = photo.name;
   img.loading = 'lazy';
+  img.onclick = () => {
+    const big = $('big');
+    big.onerror = () => { big.onerror = null; big.src = img.src; };
+    big.src = photo.url;
+    big.alt = photo.name;
+    $('viewer').showModal();
+  };
   img.onerror = () => {
     const note = document.createElement('div');
     note.className = 'nopreview';
@@ -93,7 +104,8 @@ function card(photo) {
     else { forgetPasscode(); status.textContent = 'Could not delete. Check the passcode.'; }
   };
 
-  cap.append(dl, rm);
+  cap.append(dl);
+  if (passcode) cap.append(rm); // only on a device that has uploaded with the passcode
   fig.append(img, cap);
   return fig;
 }
@@ -114,7 +126,7 @@ async function load() {
 async function makePreview(file) {
   try {
     const bmp = await createImageBitmap(file);
-    const scale = Math.min(1, 1280 / Math.max(bmp.width, bmp.height));
+    const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(bmp.width * scale);
     canvas.height = Math.round(bmp.height * scale);
@@ -122,7 +134,7 @@ async function makePreview(file) {
     ctx.fillStyle = '#fff';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
-    return await new Promise((ok) => canvas.toBlob(ok, 'image/jpeg', 0.8));
+    return await new Promise((ok) => canvas.toBlob(ok, 'image/jpeg', 0.92));
   } catch { return null; }
 }
 
@@ -154,9 +166,9 @@ picker.onchange = async () => {
   }
   picker.value = '';
   add.disabled = false;
+  if (!done) forgetPasscode();
   await load();
   if (failed) {
-    if (!done) forgetPasscode();
     status.textContent = `${failed} upload(s) failed. Check the passcode and that each photo is under 30 MB.`;
   }
 };
